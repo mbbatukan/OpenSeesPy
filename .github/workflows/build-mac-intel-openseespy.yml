@@ -18,22 +18,37 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Restore or Save MacPorts /opt/local Cache
+        id: macports-cache
+        uses: actions/cache@v6
+        with:
+          path: /opt/local
+          key: macports-sequoia-x86_64-py314-gcc15-openmpi-mumps-${{ hashFiles('.github/workflows/*.yml') }}
+          restore-keys: |
+            macports-sequoia-x86_64-py314-gcc15-openmpi-mumps-
+
       - name: Install MacPorts on macOS 15 Sequoia
         run: |
-          MACPORTS_PKG="MacPorts-2.12.7-15-Sequoia.pkg"
-          curl -fsSLO "https://github.com/macports/macports-base/releases/download/v2.12.7/${MACPORTS_PKG}"
-          sudo installer -pkg "${MACPORTS_PKG}" -target /
-          rm -f "${MACPORTS_PKG}"
           echo "/opt/local/bin:/opt/local/sbin" >> "$GITHUB_PATH"
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-
-          # Use all detected CPU cores for parallel builds inside MacPorts
-          sudo sh -c 'grep -q "^buildmakejobs" /opt/local/etc/macports/macports.conf && sed -i "" "s/^buildmakejobs.*/buildmakejobs 0/" /opt/local/etc/macports/macports.conf || echo "buildmakejobs 0" >> /opt/local/etc/macports/macports.conf'
           echo "CPU cores: $(sysctl -n hw.ncpu)"
 
-          sudo port -v selfupdate
+          if [ ! -x /opt/local/bin/port ]; then
+            MACPORTS_PKG="MacPorts-2.12.7-15-Sequoia.pkg"
+            curl -fsSLO "https://github.com/macports/macports-base/releases/download/v2.12.7/${MACPORTS_PKG}"
+            sudo installer -pkg "${MACPORTS_PKG}" -target /
+            rm -f "${MACPORTS_PKG}"
+          fi
+
+          sudo sh -c 'grep -q "^buildmakejobs" /opt/local/etc/macports/macports.conf && sed -i "" "s/^buildmakejobs.*/buildmakejobs 0/" /opt/local/etc/macports/macports.conf || echo "buildmakejobs 0" >> /opt/local/etc/macports/macports.conf'
+          grep "^buildmakejobs" /opt/local/etc/macports/macports.conf
+
+          if [ "${{ steps.macports-cache.outputs.cache-hit }}" != "true" ]; then
+            sudo port -v selfupdate
+          fi
 
       - name: Install MacPorts Dependencies in a Loop
+        if: steps.macports-cache.outputs.cache-hit != 'true'
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
 
@@ -57,8 +72,11 @@ jobs:
             sudo port -N install ${pkg}
           done
 
+      - name: Select Default MacPorts Tools and Verify Versions
+        run: |
+          export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
           sudo port select --set python python314 || true
-          sudo port select --set python python314 || true
+          sudo port select --set python3 python314 || true
           sudo port select --set pip pip314 || true
           sudo port select --set pip pip314 || true
           sudo port select --set mpi openmpi-gcc15-fortran || true
