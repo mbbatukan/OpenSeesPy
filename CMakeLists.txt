@@ -456,7 +456,47 @@ if(MPI_FOUND)
      if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
        set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps;${MUMPS_DIR}/mumps_common;${MUMPS_DIR}/pord")
      else()
-       set (MUMPS_LIBRARIES "${MUMPS_DIR}/libdmumps.a;${MUMPS_DIR}/libmumps_common.a;${MUMPS_DIR}/libpord.a")
+       if(EXISTS "${MUMPS_DIR}/libdmumps.a")
+         set (MUMPS_LIBRARIES
+           "${MUMPS_DIR}/libdmumps.a"
+           "${MUMPS_DIR}/libmumps_common.a"
+           "${MUMPS_DIR}/libpord.a"
+         )
+       elseif(EXISTS "${MUMPS_DIR}/libdmumps.dylib")
+         set (MUMPS_LIBRARIES
+           "${MUMPS_DIR}/libdmumps.dylib"
+           "${MUMPS_DIR}/libmumps_common.dylib"
+           "${MUMPS_DIR}/libpord.dylib"
+         )
+       else()
+         set (MUMPS_LIBRARIES "${MUMPS_DIR}/libdmumps.a;${MUMPS_DIR}/libmumps_common.a;${MUMPS_DIR}/libpord.a")
+       endif()
+
+       # Include MUMPS headers from /opt/local/include when MUMPS_DIR is /opt/local/lib
+       if(EXISTS "${MUMPS_DIR}/../include/dmumps_c.h")
+         include_directories(SYSTEM "${MUMPS_DIR}/../include")
+       endif()
+
+       # Default ScaLAPACK + OpenBLAS from MacPorts if not already provided
+       if(NOT DEFINED SCALAPACK_LIBRARIES OR "${SCALAPACK_LIBRARIES}" STREQUAL "")
+         if(EXISTS "${MUMPS_DIR}/libscalapack.a")
+           set(_ops_scalapack "${MUMPS_DIR}/libscalapack.a")
+         elseif(EXISTS "${MUMPS_DIR}/libscalapack.dylib")
+           set(_ops_scalapack "${MUMPS_DIR}/libscalapack.dylib")
+         endif()
+
+         if(EXISTS "${MUMPS_DIR}/libopenblas.dylib")
+           set(_ops_openblas "${MUMPS_DIR}/libopenblas.dylib")
+         elseif(EXISTS "${MUMPS_DIR}/libopenblas.a")
+           set(_ops_openblas "${MUMPS_DIR}/libopenblas.a")
+         endif()
+
+         if(_ops_scalapack AND _ops_openblas)
+           set(SCALAPACK_LIBRARIES "${_ops_scalapack};${_ops_openblas}")
+         elseif(_ops_scalapack)
+           set(SCALAPACK_LIBRARIES "${_ops_scalapack}")
+         endif()
+       endif()
      endif()
 
   endif()

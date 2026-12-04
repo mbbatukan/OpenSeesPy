@@ -18,9 +18,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Restore or Save MacPorts /opt/local Cache
+      - name: Restore MacPorts /opt/local Cache
         id: macports-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: /opt/local
           key: macports-sequoia-x86_64-py314-gcc15-openmpi-mumps-${{ hashFiles('.github/workflows/*.yml') }}
@@ -73,6 +73,7 @@ jobs:
           done
 
       - name: Select Default MacPorts Tools and Verify Versions
+        id: select-tools
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
           sudo port select --set python python314 || true
@@ -82,10 +83,19 @@ jobs:
           sudo port select --set mpi openmpi-gcc15-fortran || true
           sudo port select --set gcc mp-gcc15 || true
 
+          which python3
           python3 --version
           gfortran --version
           mpif90 --version
           cmake --version
+          ls -la /opt/local/lib/*mumps* /opt/local/lib/*scalapack* /opt/local/lib/*openblas* 2>/dev/null || true
+
+      - name: Save MacPorts /opt/local Cache After Port Setup
+        if: always() && steps.select-tools.outcome == 'success' && steps.macports-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /opt/local
+          key: macports-sequoia-x86_64-py314-gcc15-openmpi-mumps-${{ hashFiles('.github/workflows/*.yml') }}
 
       - name: Build OpenSeesPy Interpreter
         run: |
@@ -97,6 +107,9 @@ jobs:
           export LDFLAGS="-L/opt/local/lib/gcc15 -L/opt/local/lib"
           export CPPFLAGS="-I/opt/local/include -I/opt/local/include/eigen3"
 
+          PY_PREFIX="$(python3 -c 'import sys; print(sys.prefix)')"
+          PY_EXE="$(which python3)"
+
           cmake -S . -B build/Release \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="/usr/bin/clang" \
@@ -104,9 +117,11 @@ jobs:
             -DCMAKE_Fortran_COMPILER="/opt/local/bin/gfortran-mp-15" \
             -DCMAKE_INSTALL_PREFIX="$HOME/bin" \
             -DCMAKE_PREFIX_PATH="/opt/local" \
+            -DPython_ROOT_DIR="${PY_PREFIX}" \
+            -DPython_EXECUTABLE="${PY_EXE}" \
+            -DPython_FIND_FRAMEWORK=LAST \
             -DNOT_USING_CONAN=ON \
             -DOPS_FINAL_TARGET=OpenSeesPy \
-            -DPython3_EXECUTABLE="/opt/local/bin/python3.14" \
             -DMUMPS_DIR="/opt/local/lib"
 
           cmake --build build/Release --target OpenSeesPy -j8
@@ -116,10 +131,12 @@ jobs:
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
           export PYTHONPATH="./build/Release"
+          which python3
           python3 -c "import sys; print(sys.version); print(sys.path)"
           python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
 
       - name: Upload OpenSeesPy Artifact
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: OpenSeesPy_Mac_Intel_Sequoia_MUMPS_MacPorts_py314
