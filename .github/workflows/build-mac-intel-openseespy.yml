@@ -1,4 +1,4 @@
-name: CMake Build
+name: CMake Build (macOS)
 
 on:
   push:
@@ -11,10 +11,10 @@ jobs:
   build-mac-intel-openseespy-macports:
     name: Build macOS Intel (Sequoia) OpenSeesPy + OpenMPI + MUMPS (MacPorts)
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 240
     steps:
       - name: Checkout OpenSees Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -26,6 +26,11 @@ jobs:
           rm -f "${MACPORTS_PKG}"
           echo "/opt/local/bin:/opt/local/sbin" >> "$GITHUB_PATH"
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
+
+          # Use all detected CPU cores for parallel builds inside MacPorts
+          sudo sh -c 'grep -q "^buildmakejobs" /opt/local/etc/macports/macports.conf && sed -i "" "s/^buildmakejobs.*/buildmakejobs 0/" /opt/local/etc/macports/macports.conf || echo "buildmakejobs 0" >> /opt/local/etc/macports/macports.conf'
+          echo "CPU cores: $(sysctl -n hw.ncpu)"
+
           sudo port -v selfupdate
 
       - name: Install MacPorts Dependencies in a Loop
@@ -97,7 +102,7 @@ jobs:
           python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
 
       - name: Upload OpenSeesPy Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: OpenSeesPy_Mac_Intel_Sequoia_MUMPS_MacPorts_py314
           path: ./build/Release/opensees.so
