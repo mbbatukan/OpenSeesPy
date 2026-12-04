@@ -1,4 +1,4 @@
-name: CMake Build
+name: CMake Build (macOS Intel)
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-mac-intel-openseespy-macports:
-    name: Build macOS Intel OpenSeesPy + OpenMPI + MUMPS (MacPorts)
+    name: Build macOS Intel (Sequoia) OpenSeesPy + OpenMPI + MUMPS (MacPorts)
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
@@ -28,18 +28,20 @@ jobs:
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
           sudo port -v selfupdate
 
-      - name: Install Python 3.14, OpenMPI, ScaLAPACK, GCC, and MUMPS via MacPorts
+      - name: Install Python 3.14, OpenMPI, ScaLAPACK, and MUMPS via MacPorts
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-          sudo port -N install python314 py314-pip gcc14 openmpi-gcc14 scalapack "mumps +openmpi"
+          sudo port -N install python314 py314-pip gcc15 openmpi-gcc15
+          sudo port -N install scalapack +openmpi -mpich +gfortran +openblas
+          sudo port -N install mumps +openmpi -mpich +gfortran +openblas
           sudo port select --set python python314 || true
           sudo port select --set python3 python314 || true
           sudo port select --set pip pip314 || true
           sudo port select --set pip pip314 || true
-          sudo port select --set mpi openmpi-gcc14-fortran || true
-          port installed mumps
+          sudo port select --set mpi openmpi-gcc15-fortran || true
+          port installed scalapack mumps openmpi-gcc15
           python3 --version
-          gfortran-mp-14 --version
+          gfortran-mp-15 --version
           mpif90 --version
 
       - name: Install Conan
@@ -51,9 +53,9 @@ jobs:
       - name: Build OpenSeesPy Interpreter
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-          export FC="/opt/local/bin/gfortran-mp-14"
+          export FC="/opt/local/bin/gfortran-mp-15"
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
-          GFORTRAN_LIBDIR="/opt/local/lib/gcc14"
+          GFORTRAN_LIBDIR="/opt/local/lib/gcc15"
           export LDFLAGS="-L${GFORTRAN_LIBDIR} -L/opt/local/lib -lgfortran"
           export CPPFLAGS="-I/opt/local/include"
 
