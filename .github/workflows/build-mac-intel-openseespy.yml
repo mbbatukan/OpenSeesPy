@@ -77,7 +77,7 @@ jobs:
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
           sudo port select --set python python314 || true
-          sudo port select --set python3 python314 || true
+          sudo port select --set python python314 || true
           sudo port select --set pip pip314 || true
           sudo port select --set pip pip314 || true
           sudo port select --set mpi openmpi-gcc15-fortran || true
@@ -125,19 +125,82 @@ jobs:
             -DMUMPS_DIR="/opt/local/lib"
 
           cmake --build build/Release --target OpenSeesPy -j8
-          mv ./build/Release/OpenSeesPy.dylib ./build/Release/opensees.so
+          mv -f ./build/Release/OpenSeesPy.dylib ./build/Release/opensees.so
+
+      - name: Bundle Dependencies and Zip Archive
+        run: |
+          rm -rf bundle openseespy-macos-bundle.zip
+          mkdir -p bundle/libs
+          cp ./build/Release/opensees.so bundle/
+
+          # Copy direct /opt/local .dylib dependencies (excluding Python.framework)
+          otool -L ./build/Release/opensees.so | awk '/\/opt\/local\/lib.*\.dylib/ {print $1}' | while read -r lib; do
+            cp -L "$lib" bundle/libs/
+          done
+
+          # Copy second-hop /opt/local .dylib dependencies
+          for dylib in bundle/libs/*.dylib; do
+            [ -e "$dylib" ] || continue
+            otool -L "$dylib" | awk '/\/opt\/local\/lib.*\.dylib/ {print $1}' | while read -r sublib; do
+              base="$(basename "$sublib")"
+              if [ ! -e "bundle/libs/$base" ]; then
+                cp -L "$sublib" bundle/libs/
+              fi
+            done
+          done
+
+          chmod u+w bundle/opensees.so bundle/libs/*.dylib 2>/dev/null || true
+
+          for dylib in bundle/libs/*.dylib; do
+            [ -e "$dylib" ] || continue
+            name="$(basename "$dylib")"
+            install_name_tool -id "@loader_path/libs/$name" "$dylib"
+          done
+
+          # Rewrite @rpath/OpenSeesPy.dylib and bundled /opt/local library references
+          otool -L bundle/opensees.so | awk 'NR>1 {print $1}' | while read -r dep; do
+            case "$dep" in
+              "@rpath/OpenSeesPy.dylib")
+                install_name_tool -change "$dep" "@loader_path/opensees.so" bundle/opensees.so
+                ;;
+              /opt/local/lib/*.dylib|/opt/local/lib/*/*.dylib)
+                name="$(basename "$dep")"
+                if [ -e "bundle/libs/$name" ]; then
+                  install_name_tool -change "$dep" "@loader_path/libs/$name" bundle/opensees.so
+                fi
+                ;;
+            esac
+          done
+
+          for dylib in bundle/libs/*.dylib; do
+            [ -e "$dylib" ] || continue
+            otool -L "$dylib" | awk 'NR>1 {print $1}' | while read -r dep; do
+              case "$dep" in
+                /opt/local/lib/*.dylib|/opt/local/lib/*/*.dylib)
+                  name="$(basename "$dep")"
+                  if [ -e "bundle/libs/$name" ]; then
+                    install_name_tool -change "$dep" "@loader_path/libs/$name" "$dylib"
+                  fi
+                  ;;
+              esac
+            done
+          done
+
+          codesign --force --sign - bundle/libs/*.dylib bundle/opensees.so 2>/dev/null || codesign --force --sign - bundle/opensees.so
+          otool -L bundle/opensees.so
+          ditto -c -k --sequesterRsrc --keepParent bundle openseespy-macos-bundle.zip
 
       - name: Verify OpenSeesPy
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-          export PYTHONPATH="./build/Release"
-          which python3
+          export PYTHONPATH="$PWD/bundle"
           python3 -c "import sys; print(sys.version); print(sys.path)"
           python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
 
-      - name: Upload OpenSeesPy Artifact
-        if: success()
+      - name: Upload OpenSeesPy Artifacts
         uses: actions/upload-artifact@v7
         with:
           name: OpenSeesPy_Mac_Intel_Sequoia_MUMPS_MacPorts_py314
-          path: ./build/Release/opensees.so
+          path: |
+            ./build/Release/opensees.so
+            ./openseespy-macos-bundle.zip
