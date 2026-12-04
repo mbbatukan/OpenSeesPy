@@ -32,43 +32,6 @@ jobs:
           restore-keys: |
             macports-sequoia-x86_64-py314-gcc15-openmpi-mumps-
 
-      # - name: Restore root Ownership on /opt/local
-      #   run: |
-      #     sudo chown -R root:wheel /opt/local
-      #     if dscl . -read /Users/macports >/dev/null 2>&1; then
-      #       sudo mkdir -p /opt/local/var/macports/home
-      #       sudo chown -R macports:wheel /opt/local/var/macports
-      #       if [ -f /opt/local/etc/macports/macports.conf ]; then
-      #         sudo sh -c '
-      #           if grep -q "^[[:space:]]*macportsuser" /opt/local/etc/macports/macports.conf; then
-      #             sed -i "" "s/^[[:space:]]*macportsuser.*/macportsuser macports/" /opt/local/etc/macports/macports.conf
-      #           else
-      #             echo "macportsuser macports" >> /opt/local/etc/macports/macports.conf
-      #           fi
-      #         '
-      #       fi
-      #     fi
-
-      # - name: Install MacPorts on macOS 15 Sequoia
-      #   run: |
-      #     echo "/opt/local/bin:/opt/local/sbin" >> "$GITHUB_PATH"
-      #     export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-      #     echo "CPU cores: $(sysctl -n hw.ncpu)"
-
-      #     if [ ! -x /opt/local/bin/port ]; then
-      #       MACPORTS_PKG="MacPorts-2.12.7-15-Sequoia.pkg"
-      #       curl -fsSLO "https://github.com/macports/macports-base/releases/download/v2.12.7/${MACPORTS_PKG}"
-      #       sudo installer -pkg "${MACPORTS_PKG}" -target /
-      #       rm -f "${MACPORTS_PKG}"
-      #     fi
-
-      #     sudo sh -c 'grep -q "^buildmakejobs" /opt/local/etc/macports/macports.conf && sed -i "" "s/^buildmakejobs.*/buildmakejobs 0/" /opt/local/etc/macports/macports.conf || echo "buildmakejobs 0" >> /opt/local/etc/macports/macports.conf'
-      #     grep "^buildmakejobs" /opt/local/etc/macports/macports.conf
-
-      #     if [ "${{ steps.macports-cache.outputs.cache-hit }}" != "true" ]; then
-      #       sudo port -v selfupdate
-      #     fi
-
       - name: Install and Configure MacPorts on macOS 15 Sequoia
         run: |
           echo "/opt/local/bin:/opt/local/sbin" >> "$GITHUB_PATH"
@@ -137,8 +100,6 @@ jobs:
         run: |
           export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
           sudo port select --set python python314 || true
-          sudo port select --set python python314 || true
-          sudo port select --set pip pip314 || true
           sudo port select --set pip pip314 || true
           sudo port select --set mpi openmpi-gcc15-fortran || true
           sudo port select --set gcc mp-gcc15 || true
@@ -193,57 +154,52 @@ jobs:
           mkdir -p bundle/libs
           cp ./build/Release/opensees.so bundle/
 
-          # Copy direct /opt/local .dylib dependencies (excluding Python.framework)
-          otool -L ./build/Release/opensees.so | awk '/\/opt\/local\/lib.*\.dylib/ {print $1}' | while read -r lib; do
-            cp -L "$lib" bundle/libs/
-          done
-
-          # Copy second-hop /opt/local .dylib dependencies
-          for dylib in bundle/libs/*.dylib; do
-            [ -e "$dylib" ] || continue
-            otool -L "$dylib" | awk '/\/opt\/local\/lib.*\.dylib/ {print $1}' | while read -r sublib; do
-              base="$(basename "$sublib")"
-              if [ ! -e "bundle/libs/$base" ]; then
-                cp -L "$sublib" bundle/libs/
-              fi
+          while true; do
+            ADDED=0
+            TARGETS=("bundle/opensees.so")
+            for f in bundle/libs/*.dylib; do
+              [ -e "$f" ] && TARGETS+=("$f")
             done
+
+            for bin in "${TARGETS[@]}"; do
+              while read -r dep; do
+                case "$dep" in
+                  /opt/local/*.dylib)
+                    base="$(basename "$dep")"
+                    if [ ! -e "bundle/libs/$base" ]; then
+                      cp -L "$dep" "bundle/libs/$base"
+                      ADDED=1
+                    fi
+                    ;;
+                esac
+              done < <(otool -L "$bin" | awk 'NR>1 {print $1}')
+            done
+
+            [ "$ADDED" -eq 0 ] && break
           done
 
           chmod u+w bundle/opensees.so bundle/libs/*.dylib 2>/dev/null || true
 
-          for dylib in bundle/libs/*.dylib; do
-            [ -e "$dylib" ] || continue
-            name="$(basename "$dylib")"
-            install_name_tool -id "@loader_path/libs/$name" "$dylib"
-          done
-
-          # Rewrite @rpath/OpenSeesPy.dylib and bundled /opt/local library references
-          otool -L bundle/opensees.so | awk 'NR>1 {print $1}' | while read -r dep; do
-            case "$dep" in
-              "@rpath/OpenSeesPy.dylib")
-                install_name_tool -change "$dep" "@loader_path/opensees.so" bundle/opensees.so
-                ;;
-              /opt/local/lib/*.dylib|/opt/local/lib/*/*.dylib)
-                name="$(basename "$dep")"
-                if [ -e "bundle/libs/$name" ]; then
-                  install_name_tool -change "$dep" "@loader_path/libs/$name" bundle/opensees.so
-                fi
-                ;;
-            esac
-          done
+          while read -r dep; do
+            base="$(basename "$dep")"
+            if [ "$dep" = "@rpath/OpenSeesPy.dylib" ]; then
+              install_name_tool -change "$dep" "@loader_path/opensees.so" bundle/opensees.so
+            elif [ -e "bundle/libs/$base" ]; then
+              install_name_tool -change "$dep" "@loader_path/libs/$base" bundle/opensees.so
+            fi
+          done < <(otool -L bundle/opensees.so | awk 'NR>1 {print $1}')
 
           for dylib in bundle/libs/*.dylib; do
             [ -e "$dylib" ] || continue
-            otool -L "$dylib" | awk 'NR>1 {print $1}' | while read -r dep; do
-              case "$dep" in
-                /opt/local/lib/*.dylib|/opt/local/lib/*/*.dylib)
-                  name="$(basename "$dep")"
-                  if [ -e "bundle/libs/$name" ]; then
-                    install_name_tool -change "$dep" "@loader_path/libs/$name" "$dylib"
-                  fi
-                  ;;
-              esac
-            done
+            self_base="$(basename "$dylib")"
+            install_name_tool -id "@loader_path/$self_base" "$dylib"
+
+            while read -r dep; do
+              dep_base="$(basename "$dep")"
+              if [ -e "bundle/libs/$dep_base" ]; then
+                install_name_tool -change "$dep" "@loader_path/$dep_base" "$dylib"
+              fi
+            done < <(otool -L "$dylib" | awk 'NR>1 {print $1}')
           done
 
           codesign --force --sign - bundle/libs/*.dylib bundle/opensees.so 2>/dev/null || codesign --force --sign - bundle/opensees.so
