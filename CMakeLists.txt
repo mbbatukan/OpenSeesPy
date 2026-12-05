@@ -452,6 +452,7 @@ if(MPI_FOUND)
      set (MUMPS_FLAG -D_NOMUMPS)
      set (MUMPS_LIBRARIES "")
   else()
+     add_compile_definitions(_MUMPS)
      set (MUMPS_FLAG -D_MUMPS)
      if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
        set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps;${MUMPS_DIR}/mumps_common;${MUMPS_DIR}/pord")
@@ -915,6 +916,15 @@ target_link_libraries(OpenSeesPy
    ${Python_LIBRARIES}
 )
 
+if (DEFINED MUMPS_DIR)
+  target_compile_definitions(OpenSeesPy PRIVATE _MUMPS)
+  target_link_libraries(OpenSeesPy
+    ${MUMPS_LIBRARIES}
+    ${SCALAPACK_LIBRARIES}
+    ${MPI_CXX_LIBRARIES}
+    ${MPI_Fortran_LIBRARIES}
+  )
+endif()
 
 #
 # INSTALL
