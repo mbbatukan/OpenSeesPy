@@ -917,9 +917,28 @@ target_link_libraries(OpenSeesPy
 )
 
 if (DEFINED MUMPS_DIR)
+  set(_mumps_ordering_libs "")
+  foreach(_lib IN ITEMS
+    libparmetis.dylib
+    libmetis.dylib
+    libptscotch.dylib
+    libptscotcherr.dylib
+    libptscotcherrexit.dylib
+    libptesmumps.dylib
+    libscotch.dylib
+    libscotcherr.dylib
+    libscotcherrexit.dylib
+    libesmumps.dylib
+  )
+    if(EXISTS "${MUMPS_DIR}/${_lib}")
+      list(APPEND _mumps_ordering_libs "${MUMPS_DIR}/${_lib}")
+    endif()
+  endforeach()
+
   target_compile_definitions(OpenSeesPy PRIVATE _MUMPS)
   target_link_libraries(OpenSeesPy
     ${MUMPS_LIBRARIES}
+    ${_mumps_ordering_libs}
     ${SCALAPACK_LIBRARIES}
     ${MPI_CXX_LIBRARIES}
     ${MPI_Fortran_LIBRARIES}
