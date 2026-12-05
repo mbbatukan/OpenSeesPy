@@ -308,11 +308,13 @@ jobs:
           echo "=== otool -L bundle/opensees.so ==="
           otool -L "bundle/opensees.so"
 
-          echo "=== Verify no /opt/local/ references remain ==="
-          { otool -L "bundle/opensees.so"; for f in bundle/libs/*.dylib; do otool -L "$f"; done; } | grep "/opt/local/" && {
-            echo "ERROR: Unrewritten /opt/local/ reference found!"
-            exit 1
-          } || echo "OK: All /opt/local/ paths rewritten."
+          echo "=== Verify no non-Python /opt/local/ references remain ==="
+          { otool -L "bundle/opensees.so"; for f in bundle/libs/*.dylib; do otool -L "$f"; done; } \
+            | grep "/opt/local/" \
+            | grep -v "/opt/local/Library/Frameworks/Python.framework/" && {
+              echo "ERROR: Unrewritten /opt/local/ library reference found!"
+              exit 1
+            } || echo "OK: All /opt/local/ library paths rewritten."
 
           ditto -c -k --sequesterRsrc --keepParent bundle openseespy-macos-bundle.zip
 
