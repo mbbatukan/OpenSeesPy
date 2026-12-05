@@ -3537,7 +3537,7 @@ void* OPS_MumpsSolver() {
 #else
 #ifdef _MUMPS
     MumpsSolver *theSolver = new MumpsSolver(icntl7, icntl14);
-    theSOE = new MumpsSOE(*theSolver, matType);
+    LinearSOE *theSOE = new MumpsSOE(*theSolver, matType);
     return theSOE;
 #endif
 #endif
