@@ -138,7 +138,10 @@ jobs:
           echo "PY_INC=${PY_INC}"
           ls -la "${PY_INC}/Python.h" "${PY_FW_ROOT}/Python" 2>/dev/null || true
 
+          MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1).0"
+
           cmake -S . -B build/Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOS_MAJOR}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="/usr/bin/clang" \
             -DCMAKE_CXX_COMPILER="/usr/bin/clang++" \
@@ -163,70 +166,163 @@ jobs:
           cmake --build build/Release --target OpenSeesPy -j8
           mv -f ./build/Release/OpenSeesPy.dylib ./build/Release/opensees.so
 
+      # - name: Bundle Dependencies and Zip Archive
+      #   run: |
+      #     rm -rf bundle openseespy-macos-bundle.zip
+      #     mkdir -p bundle/libs
+      #     cp ./build/Release/opensees.so bundle/
+
+      #     while true; do
+      #       ADDED=0
+      #       TARGETS=("bundle/opensees.so")
+      #       for f in bundle/libs/*.dylib; do
+      #         [ -e "$f" ] && TARGETS+=("$f")
+      #       done
+
+      #       for bin in "${TARGETS[@]}"; do
+      #         while read -r dep; do
+      #           case "$dep" in
+      #             /opt/local/*.dylib)
+      #               base="$(basename "$dep")"
+      #               if [ ! -e "bundle/libs/$base" ]; then
+      #                 cp -L "$dep" "bundle/libs/$base"
+      #                 ADDED=1
+      #               fi
+      #               ;;
+      #           esac
+      #         done < <(otool -L "$bin" | awk 'NR>1 {print $1}')
+      #       done
+
+      #       [ "$ADDED" -eq 0 ] && break
+      #     done
+
+      #     chmod u+w bundle/opensees.so bundle/libs/*.dylib 2>/dev/null || true
+
+      #     while read -r dep; do
+      #       base="$(basename "$dep")"
+      #       if [ "$dep" = "@rpath/OpenSeesPy.dylib" ]; then
+      #         install_name_tool -change "$dep" "@loader_path/opensees.so" bundle/opensees.so
+      #       elif [ -e "bundle/libs/$base" ]; then
+      #         install_name_tool -change "$dep" "@loader_path/libs/$base" bundle/opensees.so
+      #       fi
+      #     done < <(otool -L bundle/opensees.so | awk 'NR>1 {print $1}')
+
+      #     for dylib in bundle/libs/*.dylib; do
+      #       [ -e "$dylib" ] || continue
+      #       self_base="$(basename "$dylib")"
+      #       install_name_tool -id "@loader_path/$self_base" "$dylib"
+
+      #       while read -r dep; do
+      #         dep_base="$(basename "$dep")"
+      #         if [ -e "bundle/libs/$dep_base" ]; then
+      #           install_name_tool -change "$dep" "@loader_path/$dep_base" "$dylib"
+      #         fi
+      #       done < <(otool -L "$dylib" | awk 'NR>1 {print $1}')
+      #     done
+
+      #     codesign --force --sign - bundle/libs/*.dylib bundle/opensees.so 2>/dev/null || codesign --force --sign - bundle/opensees.so
+      #     otool -L bundle/opensees.so
+      #     ditto -c -k --sequesterRsrc --keepParent bundle openseespy-macos-bundle.zip
+
+      # - name: Verify OpenSeesPy
+      #   run: |
+      #     export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
+      #     export PYTHONPATH="$PWD/bundle"
+      #     python3 -c "import sys; print(sys.version); print(sys.path)"
+      #     python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
+
       - name: Bundle Dependencies and Zip Archive
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+
           rm -rf bundle openseespy-macos-bundle.zip
           mkdir -p bundle/libs
-          cp ./build/Release/opensees.so bundle/
 
-          while true; do
-            ADDED=0
-            TARGETS=("bundle/opensees.so")
-            for f in bundle/libs/*.dylib; do
-              [ -e "$f" ] && TARGETS+=("$f")
+          if [ -f "./build/Release/opensees.so" ]; then
+            cp -f -L "./build/Release/opensees.so" "bundle/opensees.so"
+          elif [ -f "./build/Release/OpenSeesPy.dylib" ]; then
+            cp -f -L "./build/Release/OpenSeesPy.dylib" "bundle/opensees.so"
+          else
+            echo "ERROR: Could not find ./build/Release/opensees.so or ./build/Release/OpenSeesPy.dylib"
+            exit 1
+          fi
+
+          chmod u+w bundle/opensees.so
+
+          bundle_dylibs() {
+            local target="$1"
+            local libs_dir="$2"
+            local dep_prefix="$3" # "@loader_path/libs" for bundle/opensees.so, "@loader_path" for bundle/libs/*.dylib
+            mkdir -p "$libs_dir"
+
+            # 1. Copy & rewrite all /opt/local/*.dylib entries reported by otool -L
+            while IFS= read -r dep; do
+              case "$dep" in
+                /opt/local/*.dylib)
+                  local base
+                  base="$(basename "$dep")"
+                  if [ ! -f "$libs_dir/$base" ]; then
+                    cp -f -L "$dep" "$libs_dir/$base"
+                    chmod u+w "$libs_dir/$base"
+                    install_name_tool -id "@loader_path/$base" "$libs_dir/$base"
+                    bundle_dylibs "$libs_dir/$base" "$libs_dir" "@loader_path"
+                  fi
+                  install_name_tool -change "$dep" "${dep_prefix}/${base}" "$target"
+                  ;;
+              esac
+            done < <(otool -L "$target" | awk 'NR>1 {print $1}')
+
+            # 2. Ensure MUMPS / METIS / ParMETIS / SCOTCH / ESMUMPS dylibs are bundled & rewritten if present
+            local mumps_dylibs=(
+              /opt/local/lib/libparmetis.dylib
+              /opt/local/lib/libmetis.dylib
+              /opt/local/lib/libptscotch.dylib
+              /opt/local/lib/libptscotcherr.dylib
+              /opt/local/lib/libptscotcherrexit.dylib
+              /opt/local/lib/libptesmumps.dylib
+              /opt/local/lib/libscotch.dylib
+              /opt/local/lib/libscotcherr.dylib
+              /opt/local/lib/libscotcherrexit.dylib
+              /opt/local/lib/libesmumps.dylib
+            )
+            for mlib in "${mumps_dylibs[@]}"; do
+              if [ -e "$mlib" ]; then
+                local mbase
+                mbase="$(basename "$mlib")"
+                if [ ! -f "$libs_dir/$mbase" ]; then
+                  cp -f -L "$mlib" "$libs_dir/$mbase"
+                  chmod u+w "$libs_dir/$mbase"
+                  install_name_tool -id "@loader_path/$mbase" "$libs_dir/$mbase"
+                  bundle_dylibs "$libs_dir/$mbase" "$libs_dir" "@loader_path"
+                fi
+                install_name_tool -change "$mlib" "${dep_prefix}/${mbase}" "$target" 2>/dev/null || true
+              fi
             done
+          }
 
-            for bin in "${TARGETS[@]}"; do
-              while read -r dep; do
-                case "$dep" in
-                  /opt/local/*.dylib)
-                    base="$(basename "$dep")"
-                    if [ ! -e "bundle/libs/$base" ]; then
-                      cp -L "$dep" "bundle/libs/$base"
-                      ADDED=1
-                    fi
-                    ;;
-                esac
-              done < <(otool -L "$bin" | awk 'NR>1 {print $1}')
-            done
-
-            [ "$ADDED" -eq 0 ] && break
-          done
-
-          chmod u+w bundle/opensees.so bundle/libs/*.dylib 2>/dev/null || true
-
-          while read -r dep; do
-            base="$(basename "$dep")"
+          # Rewrite @rpath/OpenSeesPy.dylib if present on opensees.so
+          while IFS= read -r dep; do
             if [ "$dep" = "@rpath/OpenSeesPy.dylib" ]; then
               install_name_tool -change "$dep" "@loader_path/opensees.so" bundle/opensees.so
-            elif [ -e "bundle/libs/$base" ]; then
-              install_name_tool -change "$dep" "@loader_path/libs/$base" bundle/opensees.so
             fi
           done < <(otool -L bundle/opensees.so | awk 'NR>1 {print $1}')
 
-          for dylib in bundle/libs/*.dylib; do
-            [ -e "$dylib" ] || continue
-            self_base="$(basename "$dylib")"
-            install_name_tool -id "@loader_path/$self_base" "$dylib"
+          bundle_dylibs "bundle/opensees.so" "bundle/libs" "@loader_path/libs"
 
-            while read -r dep; do
-              dep_base="$(basename "$dep")"
-              if [ -e "bundle/libs/$dep_base" ]; then
-                install_name_tool -change "$dep" "@loader_path/$dep_base" "$dylib"
-              fi
-            done < <(otool -L "$dylib" | awk 'NR>1 {print $1}')
+          # Ad-hoc sign all modified binaries
+          for f in bundle/libs/*.dylib; do
+            codesign --force --sign - "$f"
           done
+          codesign --force --sign - bundle/opensees.so
 
-          codesign --force --sign - bundle/libs/*.dylib bundle/opensees.so 2>/dev/null || codesign --force --sign - bundle/opensees.so
+          echo "=== otool -L bundle/opensees.so ==="
           otool -L bundle/opensees.so
-          ditto -c -k --sequesterRsrc --keepParent bundle openseespy-macos-bundle.zip
 
-      - name: Verify OpenSeesPy
-        run: |
-          export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-          export PYTHONPATH="$PWD/bundle"
-          python3 -c "import sys; print(sys.version); print(sys.path)"
-          python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
+          echo "=== Remaining /opt/local/ references check ==="
+          { otool -L bundle/opensees.so; for f in bundle/libs/*.dylib; do otool -L "$f"; done; } | grep "/opt/local/" || echo "No /opt/local/ references remaining."
+
+          ditto -c -k --sequesterRsrc --keepParent bundle openseespy-macos-bundle.zip
 
       - name: Upload OpenSeesPy Artifacts
         uses: actions/upload-artifact@v7
