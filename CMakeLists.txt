@@ -935,6 +935,7 @@ if (DEFINED MUMPS_DIR)
     endif()
   endforeach()
 
+  target_include_directories(OpenSeesPy PRIVATE ${MPI_C_INCLUDE_DIRS} ${MPI_CXX_INCLUDE_DIRS})
   target_compile_definitions(OpenSeesPy PRIVATE _MUMPS)
   target_link_libraries(OpenSeesPy
     ${MUMPS_LIBRARIES}

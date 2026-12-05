@@ -46,6 +46,10 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <OPS_Globals.h>
 #include <cstring>
 #include <cctype>
+#ifdef _MUMPS
+#include <mpi.h>
+#include <cstdlib>
+#endif
 
 // define opserr
 static PythonStream sserr;
@@ -547,6 +551,23 @@ initopensees(void)
     if (pymodule == NULL)
         INITERROR;
     struct module_state *st = GETSTATE(pymodule);
+
+    #ifdef _MUMPS
+        int mpi_initialized = 0;
+        MPI_Initialized(&mpi_initialized);
+        if (!mpi_initialized) {
+            int argc = 0;
+            char** argv = nullptr;
+            MPI_Init(&argc, &argv);
+            std::atexit([]() {
+                int finalized = 0;
+                MPI_Finalized(&finalized);
+                if (!finalized) {
+                    MPI_Finalize();
+                }
+            });
+        }
+    #endif
 
     // add OpenSeesError
     st->error = PyErr_NewExceptionWithDoc("opensees.OpenSeesError", "Internal OpenSees errors.", NULL, NULL);
